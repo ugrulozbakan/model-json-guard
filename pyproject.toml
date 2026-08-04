@@ -1,0 +1,18 @@
+[project]
+name = "model-json-guard"
+version = "0.1.0"
+description = "Validate JSONL model responses against a compact schema and quarantine invalid rows in SQLite."
+requires-python = ">=3.11"
+authors = [{ name = "Noah S." }]
+license = { text = "MIT" }
+dependencies = []
+
+[project.scripts]
+model-guard = "src.model_guard:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["src"]
