@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import argparse
 import json
+import sqlite3
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -131,3 +134,89 @@ def load_schema(path: Path) -> SchemaNode:
     if not isinstance(data, dict):
         raise ValueError('schema root must be an object')
     return SchemaNode.from_dict(data)
+
+class QuarantineStore:
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self._conn = sqlite3.connect(path)
+        self._conn.execute(
+            'CREATE TABLE IF NOT EXISTS quarantine ('
+            'id INTEGER PRIMARY KEY AUTOINCREMENT, '
+            'source_line INTEGER NOT NULL, '
+            'record TEXT NOT NULL, '
+            'errors TEXT NOT NULL, '
+            'created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)'
+        )
+        self._conn.commit()
+
+    def add(self, source_line: int, record: str, errors: list[FieldError]) -> None:
+        payload = json.dumps([error.as_dict() for error in errors], ensure_ascii=False)
+        self._conn.execute(
+            'INSERT INTO quarantine (source_line, record, errors) VALUES (?, ?, ?)',
+            (source_line, record, payload),
+        )
+        self._conn.commit()
+
+    def close(self) -> None:
+        self._conn.close()
+
+def run(responses: Path, schema_path: Path, db_path: Path, limit: int = 0) -> dict[str, Any]:
+    schema = load_schema(schema_path)
+    store = QuarantineStore(db_path)
+    checked = 0
+    valid = 0
+    invalid = 0
+    try:
+        with responses.open('r', encoding='utf-8') as handle:
+            for line_number, line in enumerate(handle, start=1):
+                if limit and checked >= limit:
+                    break
+                text = line.strip()
+                if not text:
+                    continue
+                checked += 1
+                try:
+                    record = json.loads(text)
+                except json.JSONDecodeError as exc:
+                    errors = [FieldError('$', f'invalid json: {exc.msg}')]
+                else:
+                    errors = validate(record, schema)
+                if errors:
+                    invalid += 1
+                    store.add(line_number, text, errors)
+                else:
+                    valid += 1
+    finally:
+        store.close()
+    return {'checked': checked, 'valid': valid, 'invalid': invalid, 'db': str(db_path)}
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog='guard',
+        description='Validate JSONL model responses against a schema and quarantine invalid rows.',
+    )
+    parser.add_argument('responses', type=Path)
+    parser.add_argument('--schema', type=Path, required=True)
+    parser.add_argument('--db', type=Path, default=Path('quarantine.sqlite3'))
+    parser.add_argument('--limit', type=int, default=0, help='stop after N non-empty rows; 0 means all')
+    return parser
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.limit < 0:
+        parser.error('--limit must be zero or greater')
+    return args
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    try:
+        summary = run(args.responses, args.schema, args.db, args.limit)
+    except (OSError, ValueError, sqlite3.Error) as exc:
+        print(f'guard: {exc}', file=sys.stderr)
+        return 2
+    print(json.dumps(summary, sort_keys=True))
+    return 0 if summary['invalid'] == 0 else 1
+
+if __name__ == '__main__':
+    raise SystemExit(main())
