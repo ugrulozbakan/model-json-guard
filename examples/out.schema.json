@@ -1,0 +1,15 @@
+{
+  "title": "ModelResponse",
+  "type": "object",
+  "required": ["id", "model", "choices"],
+  "properties": {
+    "id": {"type": "string", "minLength": 1},
+    "model": {"type": "string", "enum": ["gpt-4o-mini", "llama3.1"]},
+    "choices": {
+      "type": "array",
+      "minItems": 1,
+      "items": {"type": "object"}
+    },
+    "usage": {"type": "object"}
+  }
+}
